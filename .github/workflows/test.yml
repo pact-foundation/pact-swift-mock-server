@@ -56,10 +56,10 @@ jobs:
       cache-restore-key: ${{ needs.sharedInputs.outputs.cache-restore-key }}
       submit-coverage-report: true
 
-  testMacOS26:
+  testMacOS15Xcode26:
     name: "🤖 Test"
     needs: [sharedInputs, buildFFI]
-    uses: ./.github/workflows/tmpl_test_macos26.yml
+    uses: ./.github/workflows/tmpl_test_macos15_xcode26.yml
     secrets:
       codecov_token: ${{ secrets.CODECOV_TOKEN }}
     with:

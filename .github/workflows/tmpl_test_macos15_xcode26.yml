@@ -1,4 +1,4 @@
-name: "macOS 26"
+name: "macOS 15, Xcode 26"
 
 on:
   workflow_call:
@@ -20,19 +20,19 @@ on:
         required: true
 
 env:
-  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
 
 jobs:
-  testMacOS26:
-    name: "🖥️ macOS 26"
-    runs-on: macos-26
+  testMacOS15Xcode26:
+    name: "🖥️ macOS 15, Xcode 26"
+    runs-on: macos-15
 
     strategy:
       fail-fast: true
       matrix:
         include:
           - scheme: "PactSwiftMockServer-iOS"
-            destination: "platform=iOS Simulator,name=iPhone 17 Pro,OS=26.5"
+            destination: "platform=iOS Simulator,name=iPhone 17 Pro,OS=26.2"
           - scheme: "PactSwiftMockServer-macOS"
             destination: "" # Intentionally left empty
 
@@ -41,7 +41,7 @@ jobs:
       DESTINATION: ${{ matrix.destination }}
 
     concurrency:
-      group: test-macos26-${{ github.ref }}-${{ matrix.scheme }}
+      group: test-macos15-xcode26-${{ github.ref }}-${{ matrix.scheme }}
       cancel-in-progress: true
 
     steps:
