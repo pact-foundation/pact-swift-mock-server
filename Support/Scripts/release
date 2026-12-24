@@ -77,6 +77,9 @@ CHANGE_LOG=${CHANGE_LOG:-}
 REMOTE_NAME=${REMOTE_NAME:-}
 SHOULD_PAUSE_SCRIPT_EXECUTION=false
 RELEASE_OPTIONS=""
+PUBLISH_STARTED=false
+SUBMODULE_PACT_REFERENCE="pact-reference"
+FFI_HEADER="Sources/pact_ffi.h"
 
 ####################
 # Utilities
@@ -106,13 +109,46 @@ function is_dry_run {
   [ "$DRY_RUN" = true ]
 }
 
+# Ask for a single key. Prints the answer in lower case, or nothing for Enter or no input.
+function ask_key {
+  local reply=""
+  read -r -p "$1" -n 1 reply || true
+  echo >&2
+  printf '%s' "$reply" | tr '[:upper:]' '[:lower:]'
+}
+
 function pause_execution_and_cleanup {
   local should_pause=$1
-  #local command="git clean -fdx && git checkout $CURRENT_BRANCH && git reset --hard HEAD~1"
-  if [ "$should_pause" = true ]; then
-    # pause_execution "$command"
-    pause_execution
+
+  [ "$should_pause" = true ] || return 0
+
+  if [ "$(ask_key "❓ Continue? [y/N] ")" = "y" ]; then
+    echo -e "⏯️ ${GREEN}Continuing...$NOCOLOR"
+    return 0
   fi
+
+  echo -e "🛑 ${YELLOW}Stopping...$NOCOLOR"
+
+  if is_dry_run; then
+    exit 0
+  fi
+
+  if [ "$PUBLISH_STARTED" = true ]; then
+    echo -e "⚠️ ${YELLOW}Publishing $VERSION_TAG has already started, so nothing is undone automatically.$NOCOLOR"
+    echo "   Check what is live, then see 'Rolling back' in docs/development-and-release.md."
+    exit 0
+  fi
+
+  if [ -n "$(list_leftovers)" ]; then
+    echo "Nothing has been published. This run created:"
+    list_leftovers | sed 's/^/     /'
+    if [ "$(ask_key "❓ Undo all of that? The binaries in Resources/ are kept. [y/N] ")" = "y" ]; then
+      undo_unpublished_run
+    else
+      echo "ℹ️ Left as is. The next run will offer to undo it."
+    fi
+  fi
+  exit 0
 }
 
 function update_manifest_file_with_version_and_checksum {
@@ -163,20 +199,216 @@ function get_new_version_url {
 # Git functions
 ##################
 
+##################
+# Leftovers of an earlier, unpublished run
+##################
+
+# True once any part of this version may have left this machine, or has been committed or
+# tagged in the release repo's checkout. From then on, undoing it is not a local matter.
+function publishing_has_started {
+  local remote_status=0
+
+  if git -C "$SUBMODULE_XCFRAMEWORK" rev-parse --verify --quiet "refs/tags/$VERSION_TAG" >/dev/null; then
+    return 0
+  fi
+  if [ -n "$(git -C "$SUBMODULE_XCFRAMEWORK" log --format=%s "origin/$PR_HEAD_BRANCH..HEAD")" ]; then
+    return 0
+  fi
+
+  git -C "$SUBMODULE_XCFRAMEWORK" ls-remote --exit-code --tags origin "refs/tags/$VERSION_TAG" >/dev/null || remote_status=$?
+  case "$remote_status" in
+    0) return 0 ;;
+    2) ;; # 2 means the remote answered, and has no such tag
+    *) die "Could not check whether $VERSION_TAG is already on $RELEASE_REPO_NAME." ;;
+  esac
+
+  remote_status=0
+  git ls-remote --exit-code --heads origin "refs/heads/$VERSION_BRANCH" >/dev/null || remote_status=$?
+  case "$remote_status" in
+    0) return 0 ;;
+    2) return 1 ;;
+    *) die "Could not check whether $VERSION_BRANCH is already on $SOURCE_REPO_NAME." ;;
+  esac
+}
+
+function release_branch_exists {
+  git rev-parse --verify --quiet "refs/heads/$VERSION_BRANCH" >/dev/null
+}
+
+# The checks below avoid 'grep -q' at the end of a pipe: it stops reading early, which 'pipefail'
+# can turn into a failure, and that would mistake somebody's work for ours.
+
+# The release branch holds nothing but this script's own release commit.
+function release_branch_is_ours {
+  local others
+  others=$(git log --format=%s "$BASE_BRANCH..$VERSION_BRANCH" | grep -vxF "Release: $VERSION_TAG" || true)
+  [ -z "$others" ]
+}
+
+function changelog_edit_is_ours {
+  local heading
+  heading=$(git diff HEAD -- "$CHANGE_LOG" | grep -xF "+## $VERSION_TAG" || true)
+  [ -n "$heading" ]
+}
+
+function version_edit_is_ours {
+  local others
+  ! git diff --quiet HEAD -- "$CONFIGURATION_FILE" || return 1
+  others=$(git diff -U0 HEAD -- "$CONFIGURATION_FILE" \
+    | grep -vE '^(diff |index |--- |\+\+\+ |@@ |[-+]MARKETING_VERSION = )' || true)
+  [ -z "$others" ]
+}
+
+# The build copies this header out of the submodule.
+function header_edit_is_ours {
+  ! git diff --quiet HEAD -- "$FFI_HEADER" \
+    && cmp -s "$FFI_HEADER" "$SUBMODULE_PACT_REFERENCE/rust/pact_ffi/include/pact_ffi.h"
+}
+
+# The build checks out the pinned tag and patches these manifests. Anything else in there,
+# including commits that exist nowhere else, is somebody's work.
+function pact_reference_change_is_ours {
+  local others
+  ! git diff --quiet HEAD -- "$SUBMODULE_PACT_REFERENCE" || return 1
+  [ -z "$(git -C "$SUBMODULE_PACT_REFERENCE" rev-list -1 HEAD --not --remotes --tags)" ] || return 1
+  others=$(git -C "$SUBMODULE_PACT_REFERENCE" status --porcelain \
+    | grep -vE '^ M rust/(Cargo\.lock|(pact_ffi|pact_verifier|pact_consumer)/Cargo\.toml)$' || true)
+  [ -z "$others" ]
+}
+
+# The newest stash this script made for this version, e.g. 'stash@{0}'.
+function find_changelog_stash {
+  git stash list --format='%gd %s' | awk -v suffix=": Updated CHANGELOG.md for $VERSION_TAG" '
+    substr($0, length($0) - length(suffix) + 1) == suffix && !found { print $1; found = 1 }'
+}
+
+function list_leftovers {
+  if changelog_edit_is_ours; then echo "the $VERSION_TAG section in $CHANGE_LOG"; fi
+  if version_edit_is_ours; then echo "the version in $CONFIGURATION_FILE"; fi
+  if header_edit_is_ours; then echo "the regenerated $FFI_HEADER"; fi
+  if pact_reference_change_is_ours; then echo "the checkout and build patches in $SUBMODULE_PACT_REFERENCE"; fi
+  if release_branch_exists; then echo "the local branch $VERSION_BRANCH"; fi
+  if [ -n "$(find_changelog_stash)" ]; then echo "the stashed copy of $CHANGE_LOG"; fi
+  if [ -e "$VERSIONED_XCFRAMEWORK_NAME" ] || [ -e "$VERSIONED_XCFRAMEWORK_NAME.zip" ]; then
+    echo "the packaged $VERSIONED_XCFRAMEWORK_NAME"
+  fi
+}
+
+function undo_unpublished_run {
+  local stash_ref
+
+  # Every check comes before the first change.
+  if publishing_has_started; then
+    die "Publishing $VERSION_TAG has already started, so it can't be undone automatically.
+  See 'Rolling back' in docs/development-and-release.md."
+  fi
+  if release_branch_exists && ! release_branch_is_ours; then
+    die "$VERSION_BRANCH has commits this script did not make. Move them elsewhere and delete the branch."
+  fi
+
+  echo "🧹 Undoing the unpublished $VERSION_TAG run..."
+  if changelog_edit_is_ours; then executeCommand "git restore --staged --worktree \"$CHANGE_LOG\""; fi
+  if version_edit_is_ours; then executeCommand "git restore --staged --worktree \"$CONFIGURATION_FILE\""; fi
+  if header_edit_is_ours; then executeCommand "git restore --staged --worktree \"$FFI_HEADER\""; fi
+  if pact_reference_change_is_ours; then executeCommand "git submodule update --force \"$SUBMODULE_PACT_REFERENCE\""; fi
+
+  if release_branch_exists; then
+    if [ "$(git branch --show-current)" = "$VERSION_BRANCH" ]; then
+      executeCommand "git switch \"$BASE_BRANCH\""
+    fi
+    executeCommand "git branch -D \"$VERSION_BRANCH\""
+  fi
+  CURRENT_BRANCH=$(git branch --show-current)
+
+  stash_ref=$(find_changelog_stash)
+  while [ -n "$stash_ref" ]; do
+    executeCommand "git stash drop \"$stash_ref\""
+    stash_ref=$(find_changelog_stash)
+  done
+
+  # Not Resources/: those binaries take a long time to build and can be reused.
+  executeCommand "rm -rf \"$VERSIONED_XCFRAMEWORK_NAME\" \"$VERSIONED_XCFRAMEWORK_NAME.zip\" \"$VERSIONED_XCFRAMEWORK_CHECKSUM\" \"$TAG_MESSAGE_FILE\""
+  echo "👍 Undone."
+}
+
+function check_for_leftovers {
+  local leftovers
+  leftovers=$(list_leftovers)
+  [ -n "$leftovers" ] || return 0
+
+  echo -e "⚠️ ${YELLOW}An earlier $VERSION_TAG run was not finished.$NOCOLOR It left behind:"
+  echo "$leftovers" | sed 's/^/     /'
+
+  if is_dry_run; then
+    echo "   A real release will offer to undo this first."
+    return 0
+  fi
+  if publishing_has_started; then
+    die "Publishing $VERSION_TAG has already started, so it can't be undone automatically.
+  See 'Rolling back' in docs/development-and-release.md."
+  fi
+  [ -t 0 ] || die "Run this in a terminal to undo it, or clean up by hand."
+
+  if [ "$(ask_key "❓ [u]ndo it and carry on, or [a]bandon? The binaries in Resources/ are kept. [u/A] ")" = "u" ]; then
+    undo_unpublished_run
+  else
+    echo -e "🛑 ${YELLOW}Abandoned. Nothing was changed.$NOCOLOR"
+    exit 0
+  fi
+}
+
+##################
+# Git checks
+##################
+
 function git_check_clean_state {
   echo -e "👮 Checking if current working directory is clean..."
 
   if git diff-index --quiet HEAD --; then
     echo "👍 Working directory is clean."
-  elif is_dry_run; then
+    return 0
+  fi
+
+  if is_dry_run; then
     # A dry run writes nothing, so a dirty tree cannot corrupt a release. Refusing
     # to run here would make it impossible to rehearse a release while working on
     # the very changes being released.
-    echo -e "⚠️ ${YELLOW}Working directory contains changes.$NOCOLOR A real release will refuse to start:"
+    echo -e "⚠️ ${YELLOW}Working directory contains changes.$NOCOLOR A real release will ask what to do with them:"
     git status --short | sed 's/^/     /'
-  else
-    die "Working directory contains changes! Commit, stash or reset changes and try again."
+    return 0
   fi
+
+  echo -e "⚠️ ${YELLOW}Working directory contains changes this script did not make:$NOCOLOR"
+  git status --short | sed 's/^/     /'
+
+  # Neither 'git stash' nor 'git reset' covers what is inside a submodule.
+  if ! git diff --quiet HEAD -- "$SUBMODULE_XCFRAMEWORK" "$SUBMODULE_PACT_REFERENCE"; then
+    die "A submodule has changes of its own. Sort those out by hand first, then try again."
+  fi
+  [ -t 0 ] || die "Commit, stash or discard them and try again."
+
+  case "$(ask_key "❓ [s]tash them, [d]iscard them for good, or [a]bandon the release? [s/d/A] ")" in
+    s)
+      executeCommand "git stash push --include-untracked -m \"Before releasing $VERSION_TAG\""
+      echo -e "ℹ️ Get them back with ${YELLOW}git stash list$NOCOLOR and ${YELLOW}git stash pop$NOCOLOR on the entry named 'Before releasing $VERSION_TAG'."
+      ;;
+    d)
+      if [ "$(ask_key "❓ This deletes every change listed above and can't be undone. Sure? [y/N] ")" != "y" ]; then
+        echo -e "🛑 ${YELLOW}Abandoned. Nothing was changed.$NOCOLOR"
+        exit 0
+      fi
+      # No '-x': ignored files stay, and with them the binaries in Resources/.
+      executeCommand "git reset --hard HEAD"
+      executeCommand "git clean -fd"
+      ;;
+    *)
+      echo -e "🛑 ${YELLOW}Abandoned. Nothing was changed.$NOCOLOR"
+      exit 0
+      ;;
+  esac
+
+  git diff-index --quiet HEAD -- || die "Working directory still contains changes. Sort them out by hand and try again."
+  echo "👍 Working directory is clean."
 }
 
 function git_check_submodules_initialised {
@@ -494,6 +726,10 @@ done
 LATEST_TAG=$(latest_tag)
 VERSION_TAG=$(generate_version_number "$RELEASE_VERSION_PART" "$RELEASE_DESCRIPTION")
 VERSION_BRANCH="rc/${VERSION_TAG// /_}"
+BASE_BRANCH="$CURRENT_BRANCH" # where the release branch is cut from
+if [ "$BASE_BRANCH" = "$VERSION_BRANCH" ]; then
+  BASE_BRANCH="$PR_HEAD_BRANCH"
+fi
 MARKETING_VERSION=${VERSION_TAG#v}
 MARKETING_VERSION=${MARKETING_VERSION%% -*}
 VERSIONED_XCFRAMEWORK_NAME="$XCFRAMEWORK_NAME-$VERSION_TAG"
@@ -508,8 +744,9 @@ echo -e "   wrapping ${LIGHT_BLUE}pact_ffi-v$(libpact_ffi_version)$NOCOLOR (prev
 ################################
 
 # Pre-checks
-git_check_clean_state
 git_check_submodules_initialised
+check_for_leftovers
+git_check_clean_state
 pause_execution_and_cleanup $SHOULD_PAUSE_SCRIPT_EXECUTION
 
 # Bump up the MARKETING_VERSION in xcconfig so XCFramework uses the right version
@@ -596,6 +833,7 @@ pause_execution_and_cleanup $SHOULD_PAUSE_SCRIPT_EXECUTION
 
 # Copy CHANGELOG.md to the XCFramework submodule
 echo -e "🧑‍🤝‍🧑 Copying ${YELLOW}CHANGELOG.md$NOCOLOR to $YELLOW$SUBMODULE_XCFRAMEWORK$NOCOLOR submodule..."
+PUBLISH_STARTED=true
 git_commit_changelog_to_xcframework_submodule "$VERSION_TAG" "$NEW_VERSION_CHECKSUM"
 pause_execution_and_cleanup $SHOULD_PAUSE_SCRIPT_EXECUTION
 

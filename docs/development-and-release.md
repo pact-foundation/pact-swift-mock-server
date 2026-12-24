@@ -262,7 +262,7 @@ Useful flags:
 |---|---|
 | `-v ffi` | Default. Release the version pinned in `libpact_ffi.version`. Refuses if that version is already released. |
 | `-v patch` | Swift-side-only re-release against the same FFI version; drifts the patch ahead (see §1). |
-| `-i`, `--interactive` | Pause for confirmation after every step. **Recommended** — the script has no rollback. |
+| `-i`, `--interactive` | Pause for confirmation after every step. **Recommended** — until publishing starts, stopping at a pause offers to undo the run (see §6.6). |
 | `--skip-rust-build` | Ship the binaries already in `Resources/` instead of rebuilding (~1 hour saved). Only safe if they were built from the version this release claims; the script prints each file's build time so you can check. |
 | `--draft` / `--pre-release` | Passed through to `gh release create`. |
 | `-d "description"` | Appends to the tag, producing `v0.5.9 - description` — **spaces and all**, in the tag, the release title and the zip filename. Avoid. |
@@ -272,7 +272,8 @@ version tracks `libpact_ffi`.
 
 ### 6.4 What it does, in order
 
-1. Verifies the working tree is clean and the `XCFramework` submodule is initialised.
+1. Verifies the `XCFramework` submodule is initialised, offers to undo an earlier unfinished run,
+   and asks what to do if the working tree has other changes (see §6.6).
 2. Takes the version from `libpact_ffi.version` (see §1) and bumps `MARKETING_VERSION` on line 2 of
    [`Project-Shared.xcconfig`](../Configurations/Project-Shared.xcconfig) — that line is
    position-sensitive and rewritten by `sed`.
@@ -323,6 +324,22 @@ swift package compute-checksum PactSwiftMockServer-v0.5.9.zip
 
 - [ ] Resolving the new version from a scratch package succeeds.
 - [ ] Tag exists on this repo, and `CHANGELOG.md` on `main` has the new section.
+
+### 6.6 Stopping partway, or starting with changes
+
+Only `y` continues at a pause. Enter, or any other key, stops.
+
+**Before anything is published** (up to and including the pause after "Commit changelog,
+xcconfig..."), stopping offers to undo what the run created: the version and changelog edits, the
+regenerated header, the checkout and patches in `pact-reference`, the `rc/<tag>` branch, the stashed
+changelog and the packaged XCFramework. The binaries in `Resources/` are kept, so the next run can use
+`--skip-rust-build`. If you decline, or the run is interrupted, the next run makes the same offer.
+
+**Once publishing has started** the script undoes nothing. See §7.
+
+If the working tree has changes the script did not make, it asks whether to stash them (untracked
+files included), discard them for good, or abandon the release. It never stashes or discards work
+inside a submodule: it stops and leaves that to you.
 
 ---
 
