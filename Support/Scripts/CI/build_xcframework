@@ -75,6 +75,14 @@ NEW_XCFRAMEWORK_PATH="$NEW_XCFRAMEWORK_ARCHIVE/$XCFRAMEWORK_NAME.$XCFRAMEWORK_EX
 # Check for Xcode version available
 check_xcode
 
+# Swift 6.4 and later write names in the module interface as 'Swift::String', which older compilers
+# can't parse. Ask for the old format, so that the framework also works in older versions of Xcode.
+INTERFACE_FLAG="-disable-module-selectors-in-module-interface"
+COMPATIBILITY_FLAGS=""
+if echo "" | xcrun swiftc -frontend -parse "$INTERFACE_FLAG" - >/dev/null 2>&1; then
+    COMPATIBILITY_FLAGS="-Xfrontend $INTERFACE_FLAG"
+fi
+
 # Setup
 echo "ℹ️ Looking for $XCPRODUCT_NAME.xcodeproj"
 if [ ! -d "$XCPRODUCT_NAME.xcodeproj" ]; then
@@ -95,6 +103,7 @@ xcodebuild archive \
     -scheme "$XCPRODUCT_NAME-iphoneos" \
     -archivePath "$TMP_DIR/iphoneos/$XCPRODUCT_NAME.xcarchive" \
     BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
+    OTHER_SWIFT_FLAGS="\$(inherited) $COMPATIBILITY_FLAGS" \
     SKIP_INSTALL=NO | $XCBEAUTIFY
 echo "👍 Framework for physical arm64 device built"
 
@@ -105,6 +114,7 @@ xcodebuild archive \
     -scheme "$XCPRODUCT_NAME-iOS" \
     -archivePath "$TMP_DIR/iphonesimulator/$XCPRODUCT_NAME.xcarchive" \
     BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
+    OTHER_SWIFT_FLAGS="\$(inherited) $COMPATIBILITY_FLAGS" \
     SKIP_INSTALL=NO | $XCBEAUTIFY
 echo "👍 Framework for iOS Simulator built for arm64 architecture"
 
@@ -116,8 +126,13 @@ xcodebuild archive \
     -scheme "$XCPRODUCT_NAME-macOS" \
     -archivePath "$TMP_DIR/macos/$XCPRODUCT_NAME.xcarchive" \
     BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
+    OTHER_SWIFT_FLAGS="\$(inherited) $COMPATIBILITY_FLAGS" \
     SKIP_INSTALL=NO | $XCBEAUTIFY
 echo "👍  Framework for macOS built for arm64 architectures"
+
+if grep -rqE '[A-Za-z_]::[A-Za-z_]' "$TMP_DIR" --include='*.swiftinterface'; then
+    die "The module interface uses 'Module::Name', which older versions of Xcode can't read."
+fi
 
 # XCFramework
 echo "🏗  Building XCFramework..."
