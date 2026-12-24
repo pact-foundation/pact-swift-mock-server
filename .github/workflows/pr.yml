@@ -32,7 +32,7 @@ jobs:
           tag_name: ${{ steps.find_version.outputs.new_release_tag }}
           name: "Release: ${{ steps.find_version.outputs.new_release_tag }}"
           body: |
-            Release [${{ steps.find_version.outputs.new_release_tag }}](https://${{ github.server_url }}/surpher/PactSwiftMockServerXCFramework/releases/tag/${{ steps.find_version.outputs.new_release_tag }}).
+            Release [${{ steps.find_version.outputs.new_release_tag }}](${{ github.server_url }}/pact-foundation/pact-swift-xcframework/releases/tag/${{ steps.find_version.outputs.new_release_tag }}).
             - PR: #${{ github.event.pull_request.number }}
             - URL: ${{ github.event.pull_request.url }}
             - Commits: ${{ github.event.pull_request.commits_url }}

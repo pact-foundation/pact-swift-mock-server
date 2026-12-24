@@ -314,7 +314,7 @@ typedef struct Mismatches Mismatches;
  */
 typedef struct MismatchesIterator MismatchesIterator;
 
-typedef struct Option_PluginLogCallback Option_PluginLogCallback;
+typedef struct Option_LogCallback Option_LogCallback;
 
 /**
  * Opaque type for use as a pointer to a Pact model
@@ -517,7 +517,7 @@ const char *pactffi_version(void);
 /**
  * Initialise the mock server library, can provide an environment variable name to use to
  * set the log levels. This function should only be called once, as it tries to install a global
- * tracing subscriber.
+ * tracing subscriber. It will also install a global crypto provider if one is not already set.
  *
  * # Safety
  *
@@ -762,7 +762,8 @@ int pactffi_logger_attach_sink(const char *sink_specifier,
  * will set the log level to info and the target to standard out.
  *
  * This function will install a global tracing subscriber. Any attempts to modify the logger
- * after the call to `logger_apply` will fail.
+ * after the call to `logger_apply` will fail. It also installs the sink which delivers plugin
+ * log entries to `pactffi_register_plugin_log_callback` and `pactffi_get_plugin_logs`.
  *
  * # Error Handling
  *
@@ -771,6 +772,46 @@ int pactffi_logger_attach_sink(const char *sink_specifier,
  * - `-1`: Can't set logger (applying the logger failed, perhaps because one is applied already).
  */
 int pactffi_logger_apply(void);
+
+/**
+ * Register a callback to be invoked for each log event emitted by the Pact libraries, or
+ * deregister it by passing NULL.
+ *
+ * The callback receives the ID of the operation which emitted the event (the mock server ID
+ * while handling a mock server request, or `verify:<provider name>` while verifying a
+ * provider), the test run ID set with `pactffi_set_test_run_id` on the emitting thread, the
+ * level (`TRACE`, `DEBUG`, `INFO`, `WARN` or `ERROR`), the target (Rust module path) and the
+ * message. Missing values are passed as empty strings.
+ *
+ * Events are only forwarded at or below the level set with `pactffi_set_log_callback_level`,
+ * and only once a logger has been applied (with `pactffi_logger_apply`, one of the
+ * `pactffi_log_to_*` functions, or `pactffi_init*`).
+ *
+ * The callback is invoked on the thread which emitted the event, which may be a runtime worker
+ * thread, so it must be thread-safe. It must not call back into pact_ffi from within the
+ * callback, and must not unwind.
+ *
+ * Registering replaces any previously registered callback. Once this function returns, the
+ * previous callback is not running on any thread and is not invoked again, so the caller may
+ * release it.
+ *
+ * # Safety
+ *
+ * `callback` must be a valid function pointer or NULL.
+ */
+void pactffi_register_log_callback(struct Option_LogCallback callback);
+
+/**
+ * Set the most verbose level at which log events are forwarded to the callback registered
+ * with `pactffi_register_log_callback`. Defaults to `LevelFilter_Off`.
+ *
+ * The subscriber installed by `pactffi_logger_apply` and `pactffi_init_with_log_level` admits
+ * events up to the most verbose of the sink levels and this level, so this must be called
+ * before the logger is applied in order to receive events more verbose than the sinks. Once a
+ * logger is applied, changes to this level are effective only within that bound. With
+ * `pactffi_init`, the environment filter bounds what the callback receives.
+ */
+void pactffi_set_log_callback_level(enum LevelFilter level_filter);
 
 /**
  * Fetch the in-memory logger buffer contents. This will only have any contents if the `buffer`
@@ -1475,6 +1516,11 @@ const struct MatchingRuleResult *pactffi_matching_rule_iter_next(struct Matching
  * | Semver | 21 |
  * | EachKey | 22 |
  * | EachValue | 23 |
+ * | Plugin | 24 |
+ *
+ * A Plugin rule is one whose name is not a standard matching rule, so it is resolved against
+ * the plugin catalogue when the rule is applied. Its associated value is the JSON object of
+ * its configuration values, since unlike every other rule it has no single scalar value.
  *
  * # Safety
  *
@@ -4218,6 +4264,49 @@ void pactffi_message_with_metadata_v2(MessageHandle message_handle,
 const char *pactffi_message_reify(MessageHandle message_handle);
 
 /**
+ * Get the actual request and response contents for the given synchronous (request/response)
+ * message, with any configured generators applied - i.e. the values a consumer would actually
+ * see. The returned JSON does not include the matching rules or generators that produced those
+ * values.
+ *
+ * # Safety
+ *
+ * The returned string needs to be deallocated with the `pactffi_string_delete` function.
+ * This function must only ever be called from a foreign language. Calling it from a Rust function
+ * that has a Tokio runtime in its call stack can result in a deadlock.
+ */
+const char *pactffi_sync_message_generate_contents(InteractionHandle interaction_handle);
+
+/**
+ * Match the given contents against an expected response of a synchronous (request/response)
+ * message, applying the response's matching rules. This is the same check the verifier makes
+ * against the provider's response, so a consumer test can check the response its handler
+ * produces, e.g. a type matcher accepts any value of the same type as the example.
+ *
+ * Only the response contents are compared; unexpected keys in the actual contents are allowed.
+ *
+ * * `interaction` - Handle to a synchronous message interaction.
+ * * `index` - Index of the expected response (0 for the first response).
+ * * `content_type` - Content type of the actual contents. If NULL, the content type of the
+ *   expected response is used.
+ * * `contents` - Actual contents as a NULL-terminated string.
+ *
+ * Returns a JSON array of mismatches, which is empty if the contents matched. Returns NULL if
+ * the handle is not a synchronous message interaction, the index is out of range, the contents
+ * are NULL, or a string parameter is not valid UTF-8.
+ *
+ * # Safety
+ *
+ * The returned string needs to be deallocated with the `pactffi_string_delete` function.
+ * This function must only ever be called from a foreign language. Calling it from a Rust
+ * function that has a Tokio runtime in its call stack can result in a deadlock.
+ */
+const char *pactffi_sync_message_match_response_contents(InteractionHandle interaction,
+                                                         size_t index,
+                                                         const char *content_type,
+                                                         const char *contents);
+
+/**
  * External interface to write out the message pact file. This function should
  * be called if all the consumer tests have passed. The directory to write the file to is passed
  * as the second parameter. If a NULL pointer is passed, the current working directory is used.
@@ -4677,6 +4766,14 @@ const char *pactffi_verifier_output(const struct VerifierHandle *handle, unsigne
  * Extracts the verification result as a JSON document. The returned string will need to be
  * freed with the `free_string` function call to avoid leaking memory.
  *
+ * The document has the attributes `result` (overall pass/fail), `notices`, `output` (the
+ * verification output lines), `errors`, `pendingErrors` and `interactionResults`. Each entry
+ * in `interactionResults` has the attributes `consumer`, `provider`, `description`,
+ * `providerStates`, `result` (`OK` or `Error`), `pending`, `duration`, a `mismatch` attribute
+ * with the details when the result is `Error`, and `interactionId`/`interactionKey` when
+ * they are known. See the JSON report section in the pact_verifier_cli documentation for
+ * more details.
+ *
  * Will return a NULL pointer if the handle is invalid.
  */
 const char *pactffi_verifier_json(const struct VerifierHandle *handle);
@@ -4768,12 +4865,20 @@ void pactffi_set_test_run_id(const char *test_run_id);
  * must be thread-safe. It must also not call back into pact_ffi from within the callback.
  *
  * Registering a new callback replaces any previously registered one. Pass NULL to deregister.
+ * Once this function returns, the previous callback is not running on any thread and is not
+ * invoked again, so the caller may release it.
+ * Registering installs the plugin log sink, so plugin log entries are captured from this point
+ * whether or not `pactffi_init` was called.
  *
  * # Safety
  *
  * `callback` must be a valid function pointer or NULL.
  */
-void pactffi_register_plugin_log_callback(struct Option_PluginLogCallback callback);
+void pactffi_register_plugin_log_callback(void (*callback)(const char *plugin_instance_id,
+                                                           const char *test_run_id,
+                                                           const char *level,
+                                                           const char *target,
+                                                           const char *message));
 
 /**
  * Return all buffered plugin log entries for the given plugin instance ID as a

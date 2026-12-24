@@ -26,7 +26,7 @@ let package = Package(
     // Use the following in PactSwift > Package.swift
     // .binaryTarget(
     //   name: "PactSwiftMockServer",
-    //   url: "https://github.com/surpher/PactSwiftMockServerXCFramework/releases/download/<___RELEASE_TAG___>/PactSwiftMockServer-<___RELEASE_TAG___>.xcframework.zip",
+    //   url: "https://github.com/pact-foundation/pact-swift-xcframework/releases/download/<___RELEASE_TAG___>/PactSwiftMockServer-<___RELEASE_TAG___>.xcframework.zip",
     //   checksum: "<___CHECKSUM___>"
     // ),
 

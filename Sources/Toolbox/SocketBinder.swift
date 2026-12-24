@@ -54,7 +54,7 @@ private extension SocketBinder {
         if let lines = output?.split(separator: "\n"), lines.count == 1, let port = Int32(lines[0]) {
             return port
         } else {
-            fatalError("Unable to find an available port! Please raise an issue at https://github.com/surpher/PactSwiftToolbox.")
+            fatalError("Unable to find an available port! Please raise an issue at https://github.com/pact-foundation/pact-swift-mock-server/issues.")
         }
     }
 

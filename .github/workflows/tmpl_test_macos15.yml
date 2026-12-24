@@ -1,4 +1,4 @@
-name: "macOS 14"
+name: "macOS 15"
 
 on:
   workflow_call:
@@ -23,10 +23,10 @@ on:
         required: true
 
 env:
-  DEVELOPER_DIR: /Applications/Xcode_16.2.app/Contents/Developer
+  DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
 
 jobs:
-  testMacOS14:
+  testMacOS15:
     name: "🖥️ macOS 15"
     runs-on: macos-15
 
@@ -35,7 +35,7 @@ jobs:
       matrix:
         include:
           - scheme: "PactSwiftMockServer-iOS"
-            destination: "platform=iOS Simulator,name=iPhone 16 Pro"
+            destination: "platform=iOS Simulator,name=iPhone 16 Pro,OS=18.5"
             submit_code_coverage: true
           - scheme: "PactSwiftMockServer-macOS"
             destination: "" # Intentionally left empty

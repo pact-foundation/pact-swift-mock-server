@@ -422,6 +422,19 @@ function verify_single_rustls_provider {
   esac
 }
 
+# libc 0.2.190 made several Apple APIs macOS-only, so 'backtrace' and 'sysinfo' do not
+# compile for iOS. 0.2.191 and 0.2.192 restore only the ones 'backtrace' needs
+# (rust-lang/libc#5601, still open: rust-lang/libc#5650). pact_ffi 0.5.11 to 0.5.13 lock
+# 0.2.190, so go back to 0.2.189, the version pact_ffi 0.5.9 locked.
+function pin_working_libc {
+  if grep -A1 '^name = "libc"$' "$LIBPACT_RUST_DIR/Cargo.lock" | grep -q '^version = "0.2.190"$'; then
+    executeCommand "(cd $LIBPACT_RUST_DIR && cargo update -p libc --precise 0.2.189)"
+    echo "🔧 Pinned libc to 0.2.189 in Cargo.lock"
+  else
+    echo "ℹ️ libc is no longer locked to 0.2.190 — check whether this patch is still needed."
+  fi
+}
+
 # With --skip-submodule-update the submodule is the thing being worked on, so the
 # script must not rewrite its manifests underneath you — that would pollute the
 # diff you are about to commit or send upstream. The check below still runs, so a
@@ -431,6 +444,7 @@ if [ "$SKIP_SUBMODULE_UPDATE" = true ]; then
   echo "⏭️  Not patching submodule manifests (--skip-submodule-update)"
 else
   pin_rustls_to_ring
+  pin_working_libc
 fi
 
 verify_single_rustls_provider
@@ -468,7 +482,9 @@ echo "🏗 Building pact_ffi.h..."
 executeCommand "mkdir -p build && cd build"
 
 executeCommand "cmake .. && cmake --build ."
-executeCommand "cbindgen .. -o ../include/pact_ffi.h"
+# From 0.5.12 pact-reference pins a stable toolchain in rust-toolchain.toml, which overrides
+# the default set above. Macro expansion in cbindgen needs nightly, so ask for it explicitly.
+executeCommand "rustup run nightly cbindgen .. -o ../include/pact_ffi.h"
 
 executeCommand "cd .."
 
