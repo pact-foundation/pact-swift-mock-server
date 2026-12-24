@@ -341,6 +341,13 @@ If the working tree has changes the script did not make, it asks whether to stas
 files included), discard them for good, or abandon the release. It never stashes or discards work
 inside a submodule: it stops and leaves that to you.
 
+If GitHub stops answering, git commands in the script fail after about 15 seconds instead of
+hanging. When only port 22 is affected, SSH over port 443 usually works:
+
+```bash
+GIT_SSH_COMMAND="ssh -o HostName=ssh.github.com -o Port=443 -o HostKeyAlias=github.com" ./Support/Scripts/release -i
+```
+
 ---
 
 ## 7. Rolling back

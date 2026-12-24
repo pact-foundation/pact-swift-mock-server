@@ -78,8 +78,14 @@ REMOTE_NAME=${REMOTE_NAME:-}
 SHOULD_PAUSE_SCRIPT_EXECUTION=false
 RELEASE_OPTIONS=""
 PUBLISH_STARTED=false
+KNOWN_UNPUBLISHED=false # set once GitHub has confirmed it, so it is only asked once
 SUBMODULE_PACT_REFERENCE="pact-reference"
 FFI_HEADER="Sources/pact_ffi.h"
+
+# Without these, ssh waits forever on a connection that has gone quiet, and git with it. ssh
+# uses the first value it is given, so options already in GIT_SSH_COMMAND take precedence.
+GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-$(git config --get core.sshCommand || echo ssh)}"
+export GIT_SSH_COMMAND="$GIT_SSH_COMMAND -o ConnectTimeout=15 -o ServerAliveInterval=5 -o ServerAliveCountMax=3"
 
 ####################
 # Utilities
@@ -203,10 +209,18 @@ function get_new_version_url {
 # Leftovers of an earlier, unpublished run
 ##################
 
+function die_github_unreachable {
+  die "Could not reach $1 on GitHub. Nothing was changed.
+  If port 22 is the problem, SSH also works on port 443. Put this before the command:
+  GIT_SSH_COMMAND=\"ssh -o HostName=ssh.github.com -o Port=443 -o HostKeyAlias=github.com\""
+}
+
 # True once any part of this version may have left this machine, or has been committed or
 # tagged in the release repo's checkout. From then on, undoing it is not a local matter.
 function publishing_has_started {
   local remote_status=0
+
+  [ "$KNOWN_UNPUBLISHED" = false ] || return 1
 
   if git -C "$SUBMODULE_XCFRAMEWORK" rev-parse --verify --quiet "refs/tags/$VERSION_TAG" >/dev/null; then
     return 0
@@ -215,19 +229,20 @@ function publishing_has_started {
     return 0
   fi
 
+  echo "🔎 Asking GitHub whether $VERSION_TAG is published already. This can take a few seconds..."
   git -C "$SUBMODULE_XCFRAMEWORK" ls-remote --exit-code --tags origin "refs/tags/$VERSION_TAG" >/dev/null || remote_status=$?
   case "$remote_status" in
     0) return 0 ;;
     2) ;; # 2 means the remote answered, and has no such tag
-    *) die "Could not check whether $VERSION_TAG is already on $RELEASE_REPO_NAME." ;;
+    *) die_github_unreachable "$RELEASE_REPO_NAME" ;;
   esac
 
   remote_status=0
   git ls-remote --exit-code --heads origin "refs/heads/$VERSION_BRANCH" >/dev/null || remote_status=$?
   case "$remote_status" in
     0) return 0 ;;
-    2) return 1 ;;
-    *) die "Could not check whether $VERSION_BRANCH is already on $SOURCE_REPO_NAME." ;;
+    2) KNOWN_UNPUBLISHED=true; return 1 ;;
+    *) die_github_unreachable "$SOURCE_REPO_NAME" ;;
   esac
 }
 
