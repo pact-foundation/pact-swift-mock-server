@@ -2,9 +2,25 @@
 
 What is broken or stale in this repository, checked on 25 December 2026. Items are grouped by
 severity. Numbers stay the same when an item is fixed, because other documents refer to them.
-Fixed items are listed [at the end](#fixed).
+Fixed items are listed first, followed by what's still open.
 
 Legend: 🔴 blocker · 🟠 should fix · 🟡 tidy-up
+
+---
+
+## Fixed
+
+| # | What it was |
+|---|---|
+| 3 | Deployment targets disagreed. They're now iOS 15.0 and macOS 14.0 everywhere. |
+| 4 | The README's build badge pointed at a missing workflow. The badge is gone. |
+| 6 | The build warned that the iOS device library wasn't copied, although it was. The warning is gone and the published framework includes it. |
+| 7 | `libpact_ffi.md` in `Resources` described an old build and told people to commit Intel binaries. It's been removed. |
+| 9 | The macOS 15 workflow was labelled macOS 14. |
+| 13 | A leftover `TAG_MESSAGE_FILE.tmp` could affect the next release. The release script now starts it afresh. |
+| 16.1 | A typo in the release script stopped every release at the stash step. |
+| 16.6 | An interrupted release left its changelog in the stash. The next run now finds it and offers to undo it. |
+| 17 | iOS builds failed with `Undefined symbols: _UIApplicationMain`, because a new Rust dependency needed UIKit. Both iOS targets now link it. Any new `pact_ffi` can cause this kind of failure, so build all three schemes before a release. |
 
 ---
 
@@ -64,9 +80,8 @@ installs `cbindgen`, `doxygen`, `xcbeautify`, `swiftlint`. Missing:
   runs `cmake .. && cmake --build .`, and also calls `cmake --version` while logging
   the build environment. Under `set -eu` that logging call fails the script before the real build.
 - **`jq`** — [`version_numbers.sh`](../Support/Scripts/CI/version_numbers.sh) pipes the
-  GitHub tags API through `jq -r`. Without it, `latest_tag` returns empty and
-  `generate_version_number` silently falls back to `v0.0.0`, so the next release would be
-  computed as `v0.0.1` rather than a real bump.
+  GitHub tags API through `jq -r`. Without it, the release script can't tell which
+  version was released last, so it can't check that the new one is higher.
 
 CI happens to pass today because GitHub's macOS runners preinstall both. A fresh developer
 machine following the documented setup will not, unless you install them first as
@@ -194,19 +209,3 @@ Three problems:
 **Suggested fix:** replace `git add .` with explicit pathspecs (`"$CHANGE_LOG"
 "$SUBMODULE_XCFRAMEWORK"`), add `-S`, and drop the `-x` from `git clean` — or drop the clean
 entirely and let the caller decide.
-
----
-
-## Fixed
-
-| # | What it was |
-|---|---|
-| 3 | Deployment targets disagreed. They're now iOS 15.0 and macOS 14.0 everywhere. |
-| 4 | The README's build badge pointed at a missing workflow. The badge is gone. |
-| 6 | The build warned that the iOS device library wasn't copied, although it was. The warning is gone and the published framework includes it. |
-| 7 | `libpact_ffi.md` in `Resources` described an old build and told people to commit Intel binaries. It's been removed. |
-| 9 | The macOS 15 workflow was labelled macOS 14. |
-| 13 | A leftover `TAG_MESSAGE_FILE.tmp` could affect the next release. The release script now starts it afresh. |
-| 16.1 | A typo in the release script stopped every release at the stash step. |
-| 16.6 | An interrupted release left its changelog in the stash. The next run now finds it and offers to undo it. |
-| 17 | iOS builds failed with `Undefined symbols: _UIApplicationMain`, because a new Rust dependency needed UIKit. Both iOS targets now link it. Any new `pact_ffi` can cause this kind of failure, so build all three schemes before a release. |
