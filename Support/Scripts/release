@@ -493,7 +493,8 @@ function git_commit_changelog_to_xcframework_submodule {
 
     # Tag it
     execute_cmd "git tag -a \"$version_tag\" -m \"Release: $version_tag\""
-    execute_cmd "git push origin main"
+    # Not plain 'main': in a fresh clone the submodule is on no branch, and its 'main' lacks this commit
+    execute_cmd "git push origin HEAD:main"
     execute_cmd "git push origin \"$version_tag\""
   )
 }
