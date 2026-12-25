@@ -10,6 +10,13 @@ A wrapper around [`libpact_ffi.a`](https://github.com/pact-foundation/pact-refer
 This repository contains the source code, scripts and tools required to generate a [PactSwiftMockServer.xcframework](https://github.com/pact-foundation/pact-swift-xcframework) binary package.
 It is referenced and set as a dependency in [`pact-swift`](https://github.com/pact-foundation/pact-swift) swift package.
 
+## Documentation
+
+- [Contributing](CONTRIBUTING.md): set up the project, test a change and open a pull request
+- [Developing and releasing](docs/development-and-release.md): how the build works, how to take a new `pact_ffi`, and how to release
+- [Known issues](docs/known-issues.md): what's broken and could use your help
+- [Architecture](https://github.com/pact-foundation/pact-swift/blob/main/Documentation/ARCHITECTURE.md): how this repository fits in with `pact-swift`
+
 See [LICENSE.md](LICENSE.md) for licensing information.
 
 > [!IMPORTANT]
