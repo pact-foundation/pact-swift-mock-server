@@ -74,22 +74,6 @@ machine following the documented setup will not, unless you install them first a
 
 `doxygen` is installed but never used anywhere in the repository — safe to drop.
 
-### 7. `Resources/libpact_ffi.md` describes a build that no longer exists
-
-[`Resources/libpact_ffi.md`](../Resources/libpact_ffi.md) says to commit **x86_64 slices only**
-because of GitHub's 100 MB file limit, and closes with "Once the CI runners move to M1 machines,
-we might reconsider and replace with arm64 slices."
-
-Current reality: the build produces **arm64 only** (three targets, no x86_64 anywhere in
-[`rust_config.sh`](../Support/Scripts/Config/rust_config.sh)), the binaries are
-gitignored rather than committed ([`.gitignore`](../.gitignore) — `Resources/**/*.a`), and CI
-already runs on Apple Silicon. Its title also names the wrong library
-(`libpact_mock_server.a` → `libpact_ffi.a`), and it points at `./Support/build_rust_dependencies`,
-which has since moved to `./Support/Scripts/CI/build_rust_dependencies`.
-
-This file is the most misleading document in the repository right now. Rewrite or delete it —
-its useful content (the required folder layout) belongs in the new build docs.
-
 ### 8. `lint_project` references the wrong filename
 
 [`Support/Scripts/BuildPhase/lint_project`](../Support/Scripts/BuildPhase/lint_project)
@@ -220,6 +204,7 @@ entirely and let the caller decide.
 | 3 | Deployment targets disagreed. They're now iOS 15.0 and macOS 14.0 everywhere. |
 | 4 | The README's build badge pointed at a missing workflow. The badge is gone. |
 | 6 | The build warned that the iOS device library wasn't copied, although it was. The warning is gone and the published framework includes it. |
+| 7 | `libpact_ffi.md` in `Resources` described an old build and told people to commit Intel binaries. It's been removed. |
 | 9 | The macOS 15 workflow was labelled macOS 14. |
 | 13 | A leftover `TAG_MESSAGE_FILE.tmp` could affect the next release. The release script now starts it afresh. |
 | 16.1 | A typo in the release script stopped every release at the stash step. |

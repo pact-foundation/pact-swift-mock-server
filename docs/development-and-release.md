@@ -105,11 +105,6 @@ Then build the Rust binaries once (~1 hour cold):
 This produces `Resources/{darwin,iOS-device,iOS-simulator}/libpact_ffi.a` and refreshes
 `Sources/pact_ffi.h`. All of it is gitignored — the binaries are never committed.
 
-> [!NOTE]
-> [`Resources/libpact_ffi.md`](../Resources/libpact_ffi.md) contradicts this: it describes
-> committing x86_64 slices under a 100 MB limit. That document is stale (known issue 7). The only
-> part still true is the required folder layout.
-
 ---
 
 ## 4. Everyday development
