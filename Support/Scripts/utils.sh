@@ -79,7 +79,8 @@ function fileExists {
   fi
 }
 
-# Xcode version number
+# Fails when the version is supported, and succeeds when it isn't: 'return' gets the value of the
+# expression, and 1 means failure. 'check_xcode' relies on that.
 function __check_xcode_version_number {
   local major=${1:-0}
   local minor=${2:-0}

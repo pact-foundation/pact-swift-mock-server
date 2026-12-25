@@ -9,7 +9,8 @@ on:
 
 jobs:
   run_on_merge:
-    if: github.event.pull_request.merged == true || github.event_name == 'workflow_dispatch'
+    # Only for the pull requests that the release script opens
+    if: (github.event.pull_request.merged == true && startsWith(github.event.pull_request.head.ref, 'rc/')) || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
 
     steps:

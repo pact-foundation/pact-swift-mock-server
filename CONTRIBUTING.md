@@ -13,7 +13,6 @@ You need a Mac with Apple silicon, Homebrew and the full version of Xcode, not j
 ```sh
 git clone --recurse-submodules https://github.com/pact-foundation/pact-swift-mock-server.git
 cd pact-swift-mock-server
-brew install cmake jq gh
 sh Support/Scripts/CI/configure_build_tools
 ./Support/Scripts/CI/build_rust_dependencies
 ```
@@ -44,13 +43,13 @@ You only need to build the Rust libraries again when `libpact_ffi.version` chang
 
 The first command tests on macOS, the second in a simulator.
 
-**CI doesn't run on pull requests.** To start it, push your branch under a name that begins with `run-on-ci/`. This also works in your fork, if GitHub Actions is turned on there:
+CI runs these tests on your pull request, on iOS and macOS with two versions of Xcode. A maintainer may have to approve the run if it's your first one. If the Rust libraries aren't cached, it takes about an hour longer.
+
+To try CI before you open a pull request, push your branch under a name that begins with `run-on-ci/`. This also works in your fork, if GitHub Actions is turned on there:
 
 ```sh
 git push origin HEAD:run-on-ci/my-change
 ```
-
-Add a link to the run in your pull request.
 
 ## Open a pull request
 
@@ -58,8 +57,8 @@ Add a link to the run in your pull request.
 - Use [Conventional Commits][conventional-commits], such as `fix: ...` or `feat: ...`. The changelog is made from commit messages.
 - Don't commit the Rust libraries in `Resources`.
 
-> [!WARNING]
-> **For maintainers:** merging any pull request into `main` creates or updates a GitHub release in this repository, named after the version in `Configurations/Project-Shared.xcconfig`. It doesn't publish a new framework. Only the release script does that.
+> [!NOTE]
+> **For maintainers:** don't name a branch `rc/...` yourself. The release script uses those names, and merging one creates a GitHub release.
 
 ## Learn more
 

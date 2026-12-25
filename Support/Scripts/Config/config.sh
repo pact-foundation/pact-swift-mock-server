@@ -20,7 +20,6 @@ LIBPACT_FFI_VERSION_FILE="libpact_ffi.version"
 # organisation and was renamed to 'pact-swift-mock-server'. Use SOURCE_REPO_NAME
 # for anything addressed to GitHub.
 XCPRODUCT_NAME="PactSwiftMockServer"
-XCFRAMEWORK_LOCATION="Framework"
 
 CONFIGURATION_FILE="Configurations/Project-Shared.xcconfig" # The file where the marketing version is updated before building XCFramework
 CHANGE_LOG="CHANGELOG.md" # Self explanatory

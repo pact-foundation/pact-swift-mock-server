@@ -42,7 +42,7 @@ install_rustup() {
 # Tools
 PACTSWIFTMOCKSERVER_TOOLS=(
   cbindgen
-  doxygen
+  cmake
   xcbeautify
   swiftlint
 )

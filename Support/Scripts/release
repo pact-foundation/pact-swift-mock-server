@@ -291,10 +291,9 @@ function pact_reference_change_is_ours {
   [ -z "$others" ]
 }
 
-# The newest stash this script made for this version, e.g. 'stash@{0}'.
-function find_changelog_stash {
-  git stash list --format='%gd %s' | awk -v suffix=": Updated CHANGELOG.md for $VERSION_TAG" '
-    substr($0, length($0) - length(suffix) + 1) == suffix && !found { print $1; found = 1 }'
+# Not Resources/: those binaries take a long time to build and can be reused.
+function remove_packaged_xcframework {
+  executeCommand "rm -rf \"$VERSIONED_XCFRAMEWORK_NAME\" \"$VERSIONED_XCFRAMEWORK_NAME.zip\" \"$VERSIONED_XCFRAMEWORK_CHECKSUM\" \"$TAG_MESSAGE_FILE\""
 }
 
 function list_leftovers {
@@ -303,15 +302,12 @@ function list_leftovers {
   if header_edit_is_ours; then echo "the regenerated $FFI_HEADER"; fi
   if pact_reference_change_is_ours; then echo "the checkout and build patches in $SUBMODULE_PACT_REFERENCE"; fi
   if release_branch_exists; then echo "the local branch $VERSION_BRANCH"; fi
-  if [ -n "$(find_changelog_stash)" ]; then echo "the stashed copy of $CHANGE_LOG"; fi
   if [ -e "$VERSIONED_XCFRAMEWORK_NAME" ] || [ -e "$VERSIONED_XCFRAMEWORK_NAME.zip" ]; then
     echo "the packaged $VERSIONED_XCFRAMEWORK_NAME"
   fi
 }
 
 function undo_unpublished_run {
-  local stash_ref
-
   # Every check comes before the first change.
   if publishing_has_started; then
     die "Publishing $VERSION_TAG has already started, so it can't be undone automatically.
@@ -335,14 +331,7 @@ function undo_unpublished_run {
   fi
   CURRENT_BRANCH=$(git branch --show-current)
 
-  stash_ref=$(find_changelog_stash)
-  while [ -n "$stash_ref" ]; do
-    executeCommand "git stash drop \"$stash_ref\""
-    stash_ref=$(find_changelog_stash)
-  done
-
-  # Not Resources/: those binaries take a long time to build and can be reused.
-  executeCommand "rm -rf \"$VERSIONED_XCFRAMEWORK_NAME\" \"$VERSIONED_XCFRAMEWORK_NAME.zip\" \"$VERSIONED_XCFRAMEWORK_CHECKSUM\" \"$TAG_MESSAGE_FILE\""
+  remove_packaged_xcframework
   echo "👍 Undone."
 }
 
@@ -457,18 +446,9 @@ function git_commit_changelog_and_xcconfig {
 
   execute_cmd "git status"
 
-  echo -e "🩹 Committing $YELLOW$CHANGE_LOG$NOCOLOR, $YELLOW$CONFIGURATION_FILE$NOCOLOR and ${YELLOW}Package.swift$NOCOLOR to git..."
-  execute_cmd "git add \"$CHANGE_LOG\" \"$CONFIGURATION_FILE\" Package.swift"
+  echo -e "🩹 Committing $YELLOW$CHANGE_LOG$NOCOLOR, $YELLOW$CONFIGURATION_FILE$NOCOLOR, $YELLOW$FFI_HEADER$NOCOLOR and ${YELLOW}Package.swift$NOCOLOR to git..."
+  execute_cmd "git add \"$CHANGE_LOG\" \"$CONFIGURATION_FILE\" \"$FFI_HEADER\" Package.swift"
   execute_cmd "git commit -m \"Release: $release_tag\" -S"
-}
-
-function stash_changelog {
-  execute_cmd "git stash push -m \"Updated CHANGELOG.md for $VERSION_TAG\" -- \"$CHANGE_LOG\""
-}
-
-function stash_apply {
-  local stashIndex=${1:-"0"}
-  execute_cmd "git stash apply stash@{$stashIndex}"
 }
 
 function tag_current_state_with_version {
@@ -652,22 +632,21 @@ function update_pactswiftmockserver_changelog {
   }
 }
 
+# Everything the release changed is on the release branch, which has been pushed. Nothing is
+# committed to the original branch: it gets the changes when the pull request is merged.
 function cleanup {
-  local git_clean="git clean -fdx"
-  local current_branch=$CURRENT_BRANCH
-  local release_version_branch=$VERSION_BRANCH
+  if pact_reference_change_is_ours; then
+    executeCommand "git submodule update --force \"$SUBMODULE_PACT_REFERENCE\""
+  fi
 
-  echo -e "⏮️ Checking out $YELLOW$current_branch$NOCOLOR..."
-  execute_cmd "git checkout --force $current_branch"
-
-  echo -e "🧹 Removing $YELLOW$release_version_branch$NOCOLOR..."
-  execute_cmd "git branch -D $release_version_branch"
-
-  stash_apply 0
-  execute_cmd "git add . && git commit -m \"Update CHANGELOG.md and submodules for $VERSION_TAG release\""
+  echo -e "⏮️ Going back to $YELLOW$CURRENT_BRANCH$NOCOLOR..."
+  executeCommand "git switch \"$CURRENT_BRANCH\""
+  executeCommand "git branch -D \"$VERSION_BRANCH\""
 
   echo -e "🚮 Cleaning up..."
-  execute_cmd "$git_clean"
+  remove_packaged_xcframework
+
+  echo -e "👉 Merge the pull request, then run ${YELLOW}git pull$NOCOLOR. Until then, git shows $SUBMODULE_XCFRAMEWORK as changed."
 }
 
 ##################
@@ -774,12 +753,6 @@ echo -e "📝 Update changelog for ${LIGHT_BLUE}PactSwiftMockServer$NOCOLOR"
 update_pactswiftmockserver_changelog
 pause_execution_and_cleanup $SHOULD_PAUSE_SCRIPT_EXECUTION
 
-# Stash CHANGELOG updates
-echo -e "📝 Stashing and re-applying CHANGELOG.md..."
-stash_changelog
-stash_apply 0
-pause_execution_and_cleanup $SHOULD_PAUSE_SCRIPT_EXECUTION
-
 # Create a temporary branch for the release
 echo -e "⤴️ Creating a new branch $YELLOW$VERSION_BRANCH$NOCOLOR..."
 git_checkout_new_release_candidate_branch "$VERSION_BRANCH"
@@ -877,10 +850,7 @@ pause_execution_and_cleanup $SHOULD_PAUSE_SCRIPT_EXECUTION
 
 if [ "$DRY_RUN" = true ]; then
   # Nothing tracked was changed, no branch was created and nothing was pushed, so
-  # there is nothing for 'cleanup' to undo. Offering it here was misleading: its
-  # steps are themselves routed through execute_cmd, so answering "yes" only
-  # printed 'git clean -fdx' and friends without ever reverting the edits the dry
-  # run used to leave behind.
+  # there is nothing for 'cleanup' to do.
   echo "🍸 Dry run done — no files, branches, tags or releases were changed."
 
   # The one artefact a dry run does create. It is gitignored, but leaving it

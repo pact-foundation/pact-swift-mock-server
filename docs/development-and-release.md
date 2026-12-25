@@ -62,7 +62,7 @@ the "Tag on PR merge" workflow, after the release PR merges.
 
 Installed for you by [`Support/Scripts/CI/configure_build_tools`](../Support/Scripts/CI/configure_build_tools):
 
-- `cbindgen`, `xcbeautify`, `swiftlint`, `doxygen` (unused — see known issue 5)
+- `cbindgen`, `cmake`, `xcbeautify`, `swiftlint`
 - `rustup`, if missing
 
 **Not** installed by that script, but required:
@@ -70,8 +70,7 @@ Installed for you by [`Support/Scripts/CI/configure_build_tools`](../Support/Scr
 | Tool | Needed by | Why it is missed |
 |---|---|---|
 | Full Xcode (not Command Line Tools) | everything | `build_rust_dependencies` now verifies this via `verify_xcode` and fails early with the `xcode-select` fix |
-| `cmake` | `build_rust_dependencies` (`pact_ffi.h` generation, and build-environment logging) | preinstalled on GitHub runners, so CI never noticed |
-| `jq` | `latest_tag` in [`version_numbers.sh`](../Support/Scripts/CI/version_numbers.sh) | same |
+| `jq` | `latest_tag` in [`version_numbers.sh`](../Support/Scripts/CI/version_numbers.sh) | comes with macOS 15 and later |
 | `gh` | every GitHub step of the release | — |
 | A GPG signing key | the release script commits with `-S` and will abort mid-release without one | — |
 
@@ -79,7 +78,7 @@ Xcode floor is **16.1** (`config.sh`), though the version check only compares th
 in practice.
 
 ```bash
-brew install cmake jq gh && sh Support/Scripts/CI/configure_build_tools
+brew install gh && sh Support/Scripts/CI/configure_build_tools
 ```
 
 ---
@@ -146,17 +145,21 @@ SwiftLint runs as a build phase on all three framework targets
 [`Support/Configuration/swiftlint.yml`](../Support/Configuration/swiftlint.yml). Running that script
 by hand fails under `set -eu` because it reads `$PROJECT_NAME`, which only Xcode sets.
 
-### Getting CI to run your branch
+### CI
 
-There is **no `pull_request` trigger** (known issue 2). CI runs only on `workflow_dispatch` or a
-push to a branch matching `run-on-ci/**`:
+[`test.yml`](../.github/workflows/test.yml) tests every pull request, unless it only changes Markdown
+files. It also runs on `main`, which caches the Rust binaries for pull requests to use. Without that
+cache, building them takes most of an hour.
+
+To run it without a pull request, push to a branch that starts with `run-on-ci/`:
 
 ```bash
 git push origin HEAD:run-on-ci/my-change
 ```
 
-Note that the release-candidate branches the release script creates are named `rc/<tag>`, which
-does *not* match — so the release path itself is never exercised by CI.
+> [!IMPORTANT]
+> The release script publishes the framework *before* it opens its PR, so CI on that PR is too late to
+> stop a bad release. Make sure CI has passed on `main` before you release.
 
 ---
 
@@ -230,6 +233,7 @@ If either patch starts printing "upstream may have fixed this already", check be
       otherwise — see the warning under 6.4.
 - [ ] `libpact_ffi.version` pins the version you intend to release.
 - [ ] `Resources/**/libpact_ffi.a` built from that version.
+- [ ] CI passed on `main` for the latest change that isn't documentation.
 - [ ] All three schemes archive; tests pass on macOS and iOS Simulator.
 - [ ] `gh auth status` is good, and GPG signing works (`echo test | gpg --clearsign`).
 
@@ -275,28 +279,21 @@ version tracks `libpact_ffi`.
 3. Generates release notes into `TAG_MESSAGE_FILE.tmp` and prepends them to `CHANGELOG.md`. The
    range is `<latest-tag>..HEAD` when that tag exists *in this repository*, and the full history
    otherwise — this repo is tagged by the merge workflow, so a fresh clone may have no tags.
-4. Stashes and immediately re-applies the changelog. This looks like a no-op; its only purpose is
-   to survive the `git checkout --force` in `cleanup()` at the end. See known issue 16.
-5. Creates branch `rc/<tag>`.
-6. Builds the Rust binaries (unless `--skip-rust-build`), then the XCFramework, zips it and
+4. Creates branch `rc/<tag>`.
+5. Builds the Rust binaries (unless `--skip-rust-build`), then the XCFramework, zips it and
    computes the SwiftPM checksum.
-7. Commits the changelog, xcconfig and `Package.swift`, signed.
-8. In the `XCFramework` submodule: copies the changelog, rewrites `Package.swift` with the new
+6. Commits the changelog, xcconfig, `pact_ffi.h` and `Package.swift`, signed.
+7. In the `XCFramework` submodule: copies the changelog, rewrites `Package.swift` with the new
    download URL and checksum, commits, tags, and **pushes to `main` on the release repo**. This is
    the point of no return.
-9. Creates the GitHub release on `pact-swift-xcframework` and uploads the zip plus its checksum.
-10. Commits the updated submodule pointer here, pushes `rc/<tag>`, and opens a PR against `main`.
-11. `cleanup()`: force-checks-out the original branch, deletes `rc/<tag>` locally, re-applies the
-    stash, commits **everything** with `git add .`, and runs `git clean -fdx`.
-
-> [!WARNING]
-> Step 11 is the sharpest edge in the whole flow. `git add .` sweeps up any unrelated untracked or
-> modified file into a commit on your working branch, that commit is **not** signed, and
-> `git clean -fdx` deletes `Resources/**/*.a` and `.build/` — forcing a full ~1 hour Rust rebuild
-> next time. Have a clean tree before you start, and check `git log -1` afterwards.
+8. Creates the GitHub release on `pact-swift-xcframework` and uploads the zip plus its checksum.
+9. Commits the updated submodule pointer here, pushes `rc/<tag>`, and opens a PR against `main`.
+10. `cleanup()`: goes back to the original branch, deletes `rc/<tag>` locally and removes the packaged
+    XCFramework. It commits nothing there: the changes arrive when the PR is merged. The binaries in
+    `Resources/` and any other files of yours are kept.
 
 > [!NOTE]
-> Step 8 assumes the `XCFramework` submodule is checked out. If it is not, the directory is empty,
+> Step 7 assumes the `XCFramework` submodule is checked out. If it is not, the directory is empty,
 > `cd` into it still succeeds, and **git walks up to this repository** — so the commit, the tag and
 > `git push origin main` would all land on `pact-swift-mock-server`, pushing an unreviewed release
 > commit straight to `main`. `git_check_submodules_initialised` now refuses to start in that state,
@@ -304,7 +301,9 @@ version tracks `libpact_ffi`.
 
 ### 6.5 Finishing up
 
-Merging the PR fires [`pr.yml`](../.github/workflows/pr.yml), which reads `MARKETING_VERSION` back
+Merge the PR, then run `git pull`. Until you do, `git status` shows `XCFramework` as changed.
+
+Merging the PR, or any other from a branch that starts with `rc/`, fires [`pr.yml`](../.github/workflows/pr.yml), which reads `MARKETING_VERSION` back
 out of the xcconfig and creates the matching `v<version>` release **on this repo**. So the release
 on `pact-swift-xcframework` is created by the script; the one here is created by the merge.
 
@@ -326,8 +325,8 @@ Only `y` continues at a pause. Enter, or any other key, stops.
 
 **Before anything is published** (up to and including the pause after "Commit changelog,
 xcconfig..."), stopping offers to undo what the run created: the version and changelog edits, the
-regenerated header, the checkout and patches in `pact-reference`, the `rc/<tag>` branch, the stashed
-changelog and the packaged XCFramework. The binaries in `Resources/` are kept, so the next run can use
+regenerated header, the checkout and patches in `pact-reference`, the `rc/<tag>` branch
+and the packaged XCFramework. The binaries in `Resources/` are kept, so the next run can use
 `--skip-rust-build`. If you decline, or the run is interrupted, the next run makes the same offer.
 
 **Once publishing has started** the script undoes nothing. See §7.

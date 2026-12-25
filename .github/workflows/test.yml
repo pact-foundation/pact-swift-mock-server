@@ -1,6 +1,9 @@
 name: "🧑‍🔬 Build and Test"
 
 on:
+  pull_request:
+    paths-ignore:
+      - '**.md'
   workflow_dispatch:
     inputs:
       force-rebuild:
@@ -10,7 +13,10 @@ on:
         description: "Re-build Rust binaries"
   push:
     branches:
+      - main # so that pull requests can use the Rust binaries it caches
       - 'run-on-ci/**'
+    paths-ignore:
+      - '**.md'
 
 env:
   RUST_TARGET_PATH: pact-reference/rust/target
